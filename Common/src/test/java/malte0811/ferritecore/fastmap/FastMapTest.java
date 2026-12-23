@@ -24,6 +24,15 @@ public class FastMapTest {
     private static final BooleanProperty BOOL = BooleanProperty.create("A");
     private static final IntegerProperty INT = IntegerProperty.create("B", 0, 7);
     private static final EnumProperty<Direction> DIR = DirectionProperty.create("C", Direction.class);
+    private static final EnumProperty<Direction.Axis> AXIS = EnumProperty.create("D", Direction.Axis.class);
+    // Same order as BlockStateProperties.FACING, which has its own indexer
+    private static final EnumProperty<Direction> FACING = DirectionProperty.create(
+            "E", Direction.NORTH, Direction.EAST, Direction.SOUTH, Direction.WEST, Direction.UP, Direction.DOWN
+    );
+    // Not a contiguous range of the enum, so this uses the generic indexer
+    private static final EnumProperty<Direction> GAPS = DirectionProperty.create("F", Direction.DOWN, Direction.NORTH);
+    private static final List<Property<?>> ALL_PROPERTIES = ImmutableList.of(BOOL, INT, DIR, AXIS, FACING, GAPS);
+    private static final List<Property<?>> FEW_PROPERTIES = ImmutableList.of(BOOL, INT, DIR);
     private static final BooleanList BOOLS = new BooleanArrayList(new boolean[]{false, true});
 
     @BeforeAll
@@ -48,15 +57,24 @@ public class FastMapTest {
     }
 
     private Stream<DynamicTest> forEachType(Consumer<TestData> test) {
-        return BOOLS.stream().map(
-                b -> DynamicTest.dynamicTest("Compact: " + b, () -> test.accept(new TestData(b)))
-        );
+        // FastMap uses different data structures for few and many properties
+        return Stream.of(ALL_PROPERTIES, FEW_PROPERTIES).flatMap(properties -> BOOLS.stream().map(
+                b -> DynamicTest.dynamicTest(
+                        properties.size() + " properties, compact: " + b,
+                        () -> test.accept(new TestData(properties, b))
+                )
+        ));
     }
 
     private void assertBinaryKeySize(int numElements, int expectedFactor) {
         Property<?> temp = IntegerProperty.create("", 1, numElements);
         BinaryFastMapKey<?> key = new BinaryFastMapKey<>(temp, 1);
         Assertions.assertEquals(expectedFactor, key.getFactorToNext());
+    }
+
+    @TestFactory
+    public Stream<DynamicTest> testEqualProperties() {
+        return forEachType(TestData::testEqualProperties);
     }
 
     @Test
@@ -89,12 +107,16 @@ public class FastMapTest {
         }
     }
 
+    @TestFactory
+    public Stream<DynamicTest> testInvalidKeys() {
+        return forEachType(TestData::testBadType);
+    }
+
     private static class TestData {
         private final FastMap<Map<Property<?>, Comparable<?>>> map;
         private final ImmutableMap<Map<Property<?>, Comparable<?>>, Map<Property<?>, Comparable<?>>> values;
 
-        public TestData(boolean compact) {
-            List<Property<?>> properties = ImmutableList.of(BOOL, INT, DIR);
+        public TestData(List<Property<?>> properties, boolean compact) {
             ImmutableMap.Builder<Map<Property<?>, Comparable<?>>, Map<Property<?>, Comparable<?>>> values = ImmutableMap.builder();
             Stream<List<Pair<Property<?>, Comparable<?>>>> stream = Stream.of(Collections.emptyList());
 
@@ -148,6 +170,33 @@ public class FastMapTest {
                 Map<Property<?>, Comparable<?>> newMap = map.with(baseIndex, toSwap, newValue);
                 expected.put(toSwap, newValue);
                 Assertions.assertEquals(expected, newMap);
+            }
+        }
+
+        // Vanilla compares properties using equals, so equal properties have to be interchangeable
+        private void testEqualProperties() {
+            Assertions.assertEquals(true, map.getValue(0, BooleanProperty.create("A")));
+            Assertions.assertEquals(0, map.getValue(0, IntegerProperty.create("B", 0, 7)));
+            Assertions.assertNull(map.getValue(0, BooleanProperty.create("B")));
+            Assertions.assertNull(map.getValue(0, IntegerProperty.create("B", 0, 6)));
+            Assertions.assertNull(map.getValue(0, BooleanProperty.create("missing")));
+        }
+
+        private void testBadType() {
+            Assertions.assertNull(map.with(0, BOOL, ""));
+            Assertions.assertNull(map.with(0, INT, ""));
+            Assertions.assertNull(map.with(0, DIR, ""));
+            Assertions.assertNull(map.with(0, AXIS, ""));
+            // Same ordinal as an allowed value, but from a different enum
+            Assertions.assertNull(map.with(0, DIR, Direction.Axis.X));
+            Assertions.assertNull(map.with(0, AXIS, Direction.DOWN));
+            Assertions.assertNull(map.with(0, FACING, ""));
+            Assertions.assertNull(map.with(0, FACING, Direction.Axis.X));
+            Assertions.assertNull(map.with(0, GAPS, ""));
+            Assertions.assertNull(map.with(0, GAPS, Direction.UP));
+            Assertions.assertNull(map.with(0, GAPS, Direction.Axis.X));
+            for (Property<?> property : map.getPropertySet()) {
+                Assertions.assertNull(map.with(0, property, null));
             }
         }
     }

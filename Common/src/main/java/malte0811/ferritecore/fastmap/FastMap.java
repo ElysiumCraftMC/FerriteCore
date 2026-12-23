@@ -20,7 +20,12 @@ public class FastMap<Value> {
     // It might be possible to get rid of this (and the equivalent map for values) by sorting the key vectors by
     // property name (natural order for values) and using a binary search above a given size, but choosing that size
     // would likely be more effort than it's worth
+    // Only set if there are too many properties for a linear search in keyHashes
+    @Nullable
     private final Object2IntMap<Property<?>> toKeyIndex;
+    // Hash codes of the properties in the same order as keys. Only set if toKeyIndex is not
+    @Nullable
+    private final int[] keyHashes;
     private final ImmutableSet<Property<?>> propertySet;
 
     public FastMap(
@@ -28,10 +33,18 @@ public class FastMap<Value> {
     ) {
         List<FastMapKey<?>> keys = new ArrayList<>(properties.size());
         int factorUpTo = 1;
-        this.toKeyIndex = new Object2IntOpenHashMap<>();
-        this.toKeyIndex.defaultReturnValue(INVALID_INDEX);
+        if (useArrayForSize(properties.size())) {
+            this.toKeyIndex = null;
+            this.keyHashes = properties.stream().mapToInt(Property::hashCode).toArray();
+        } else {
+            this.toKeyIndex = new Object2IntOpenHashMap<>();
+            this.toKeyIndex.defaultReturnValue(INVALID_INDEX);
+            this.keyHashes = null;
+        }
         for (Property<?> prop : properties) {
-            this.toKeyIndex.put(prop, keys.size());
+            if (this.toKeyIndex != null) {
+                this.toKeyIndex.put(prop, keys.size());
+            }
             FastMapKey<?> nextKey;
             if (compact) {
                 nextKey = new CompactFastMapKey<>(prop, factorUpTo);
@@ -63,13 +76,15 @@ public class FastMap<Value> {
      * @return The value corresponding to the specified neighbor, or null if value is not a valid value for prop
      */
     @Nullable
-    public <T extends Comparable<T>>
-    Value with(int oldIndex, Property<T> prop, T value) {
-        final FastMapKey<T> keyToChange = getKeyFor(prop);
+    public Value with(int oldIndex, Property<?> prop, Object value) {
+        if (!(value instanceof Comparable<?> valueComparable)) {
+            return null;
+        }
+        final FastMapKey<?> keyToChange = getKeyFor(prop);
         if (keyToChange == null) {
             return null;
         }
-        int newIndex = keyToChange.replaceIn(oldIndex, value);
+        int newIndex = keyToChange.replaceIn(oldIndex, valueComparable);
         if (newIndex < 0) {
             return null;
         }
@@ -125,15 +140,6 @@ public class FastMap<Value> {
         );
     }
 
-    /**
-     * Same as {@link FastMap#with(int, Property, Comparable)}, but usable when the type of the value to set is not
-     * correctly typed
-     */
-    public <T extends Comparable<T>>
-    Value withUnsafe(int globalTableIndex, Property<T> property, Object newValue) {
-        return with(globalTableIndex, property, (T) newValue);
-    }
-
     public int numProperties() {
         return keys.size();
     }
@@ -145,12 +151,31 @@ public class FastMap<Value> {
     @Nullable
     private <T extends Comparable<T>>
     FastMapKey<T> getKeyFor(Property<T> prop) {
-        int index = toKeyIndex.getInt(prop);
+        int index = getKeyIndex(prop);
         if (index == INVALID_INDEX) {
             return null;
         } else {
             return (FastMapKey<T>) getKey(index);
         }
+    }
+
+    private int getKeyIndex(Property<?> prop) {
+        if (toKeyIndex != null) {
+            return toKeyIndex.getInt(prop);
+        }
+        // Properties have to be compared using equals, which is slow for different properties. Comparing the hash codes
+        // first avoids almost all of those calls, and does not need to load any of the properties in this map.
+        final int hash = prop.hashCode();
+        for (int i = 0; i < keyHashes.length; ++i) {
+            if (keyHashes[i] == hash && getKey(i).getProperty().equals(prop)) {
+                return i;
+            }
+        }
+        return INVALID_INDEX;
+    }
+
+    private static boolean useArrayForSize(int numElements) {
+        return numElements < 5;
     }
 
     public boolean isSingleState() {

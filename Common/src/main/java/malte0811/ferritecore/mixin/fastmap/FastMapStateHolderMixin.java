@@ -34,7 +34,12 @@ public abstract class FastMapStateHolderMixin<O, S> implements FastMapStateHolde
             )
     )
     public Object getNeighborFromFastMap(Table<?, ?, ?> ignore, Object rowKey, Object columnKey) {
-        return this.ferritecore_globalTable.withUnsafe(
+        if (this.ferritecore_globalTable == null) {
+            // Blocks with a single state do not have a FastMap. Vanilla never gets here for those since they do not have
+            // any properties, but mods like Statement can add properties with a single value.
+            return null;
+        }
+        return this.ferritecore_globalTable.with(
                 this.ferritecore_globalTableIndex,
                 (Property<?>) rowKey,
                 columnKey
