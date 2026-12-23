@@ -1,5 +1,6 @@
 package malte0811.ferritecore.impl;
 
+import com.google.common.collect.ImmutableTable;
 import malte0811.ferritecore.classloading.FastImmutableMapDefiner;
 import malte0811.ferritecore.ducks.FastMapStateHolder;
 import malte0811.ferritecore.fastmap.FastMap;
@@ -23,6 +24,12 @@ public class StateHolderImpl {
     void populateNeighbors(Map<Map<Property<?>, Comparable<?>>, S> states, FastMapStateHolder<S> holder) {
         if (holder.getNeighborTable() != null) {
             throw new IllegalStateException();
+        } else if (states.size() == 1) {
+            // Only one state => there are no neighbors and setValue will never be successful, so we do not need a
+            // FastMap. The property map is usually the singleton empty ImmutableMap and does not need to be replaced
+            // either. Just initialize the neighbor table as a singleton empty table.
+            holder.setNeighborTable(ImmutableTable.of());
+            return;
         } else if (states == LAST_STATE_MAP.get()) {
             // Use threadlocal state to use the same fast map for all states of one block
             holder.setStateMap((FastMap<S>) LAST_FAST_STATE_MAP.get());

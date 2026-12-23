@@ -1,5 +1,15 @@
 pluginManagement {
 
+    resolutionStrategy {
+        eachPlugin {
+            // 0.2.1-SNAPSHOT now resolves to builds that require Gradle 8, and the plugin marker for a timestamped
+            // snapshot still points to the floating one
+            if (requested.id.id == 'org.spongepowered.gradle.vanilla') {
+                useModule('org.spongepowered:vanillagradle:0.2.1-20221107.002437-50')
+            }
+        }
+    }
+
     repositories {
 
         maven {
